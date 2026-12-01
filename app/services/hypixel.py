@@ -8,8 +8,6 @@ import re
 import time
 import unicodedata
 
-import locale
-
 import httpx
 
 AUCTIONS_URL = "https://api.hypixel.net/v2/skyblock/auctions"
@@ -17,16 +15,15 @@ _COLOR_CODES = re.compile(r"§.")
 PET_RE = re.compile(r"\[Lvl\s*(\d+)\]\s*(.+)", re.IGNORECASE)
 
 
-locale.setlocale(locale.LC_ALL, '')
-
 def normalizar(texto: str) -> str:
     """minúsculas, sem códigos de cor (§a) e sem acentos."""
     texto = _COLOR_CODES.sub("", texto)
     texto = unicodedata.normalize("NFKD", texto)
     return "".join(c for c in texto if not unicodedata.combining(c)).casefold()
 
-def normalizar_valor(valor : int) -> str:
-    return locale.currency(valor, grouping=True)
+def normalizar_valor(valor: int) -> str:
+    """1500000 -> '1.500.000' (independe do locale do sistema)."""
+    return f"{int(valor):,}".replace(",", ".")
 
 def preco_atual(leilao: dict) -> str:
     if leilao.get("bin"):
@@ -71,7 +68,6 @@ class AuctionCache:
         precos = []
 
         for leilao in leiloes:
-            print(leilao)
             level = self.isPet(leilao["item_name"])
 
             if level is None:
