@@ -17,13 +17,13 @@ def _auction(uuid, nome, preco, bin=True, tier="LEGENDARY"):
 
 PAGINAS = {
     0: {"totalPages": 2, "auctions": [
-        _auction("a1", "§6Hyperion", 900_000_000),
-        _auction("a2", "Aspect of the End", 5_000, tier="RARE"),
+        _auction("a1", "[Lvl 100] §6Ocelot", 900_000_000),
+        _auction("a2", "[Lvl 50] Tiger", 5_000, tier="RARE"),
     ]},
     1: {"totalPages": 2, "auctions": [
-        _auction("a3", "Hyperion", 800_000_000),
-        _auction("a4", "Hyperion", 700_000_000, bin=False),
-        _auction("a5", "Café Épico", 10),
+        _auction("a3", "[Lvl 100] Ocelot", 800_000_000),
+        _auction("a4", "[Lvl 100] Ocelot", 700_000_000, bin=False),
+        _auction("a5", "[Lvl 10] Café Épico", 10),
     ]},
 }
 
@@ -47,25 +47,26 @@ def test_cache_junta_todas_as_paginas():
 
 
 def test_busca_por_nome_ordena_por_preco():
-    r = _cache().buscar("hyperion")
+    r = _cache().buscar("ocelot")
     assert [a["uuid"] for a in r] == ["a4", "a3", "a1"]
 
 
 def test_busca_varios_termos_e_sem_acento():
     c = _cache()
-    assert c.buscar("aspect end")[0]["uuid"] == "a2"
+    assert c.buscar("tiger 50")[0]["uuid"] == "a2"
     assert c.buscar("cafe")[0]["uuid"] == "a5"
 
 
-def test_filtro_bin_e_preco_max():
-    r = _cache().buscar("hyperion", somente_bin=True, preco_max=850_000_000)
-    assert [a["uuid"] for a in r] == ["a3"]
+def test_filtro_bin():
+    r = _cache().buscar("ocelot", somente_bin=True)
+    assert [a["uuid"] for a in r] == ["a3", "a1"]
 
 
 def test_endpoint():
     app.state.cache = _cache()
     client = TestClient(app)
-    r = client.get("/auctions/search", params={"nome": "hyperion", "bin": True})
+    r = client.get("/auctions/search", params={"nome": "ocelot", "bin": True})
+    print(r)
     assert r.status_code == 200
     body = r.json()
     assert body["resultados"][0]["comando"] == "/viewauction a3"

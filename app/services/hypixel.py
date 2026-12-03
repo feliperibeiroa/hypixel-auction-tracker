@@ -7,12 +7,22 @@ import asyncio
 import re
 import time
 import unicodedata
+import heapq
+from collections import defaultdict
+from typing import Callable
+import json
+import redis.asyncio as redis
 
 import httpx
+
+from app.core.config import settings
+
 
 AUCTIONS_URL = "https://api.hypixel.net/v2/skyblock/auctions"
 _COLOR_CODES = re.compile(r"§.")
 PET_RE = re.compile(r"\[Lvl\s*(\d+)\]\s*(.+)", re.IGNORECASE)
+
+r = redis.from_url(settings.redis_url, decode_responses=True)
 
 
 def normalizar(texto: str) -> str:
@@ -58,6 +68,72 @@ class AuctionCache:
         # troca atômica: se algo falhar acima, o cache antigo continua valendo
         self.leiloes = novos
         self.atualizado_em = time.time()
+        await self.salvarBoasCompras(novos)
+
+    def top_por_item(
+        self,
+        leiloes: list[dict],
+        n: int = 2,
+        chave: Callable[[dict], str] = lambda a: a["_nome_norm"],
+        preco: Callable[[dict], int] = lambda a: a["starting_bid"],
+    ) -> dict[str, list[dict]]:
+        grupos: dict[str, list[dict]] = defaultdict(list)
+        for a in leiloes:
+            grupos[chave(a)].append(a)
+
+        return grupos
+
+    def reduzir(self, a: dict) -> dict:
+        return {
+            "uuid": a["uuid"],
+            "item_name": a["item_name"],
+            "tier": a.get("tier", ""),
+            "bin": a.get("bin", False),
+            "preco": a.get("starting_bid"),
+            "end": a.get("end", 0),
+        }
+
+    def verificar_boas_compras(self, leiloes:dict[str, list[dict]])-> list[dict]:
+        lista_leiloes_validos = []
+        for grupos in leiloes.values():
+            if len(grupos) < 2:          # sem um segundo leilão não há com o que comparar
+                continue
+            barato, segundo = heapq.nsmallest(2, grupos, key=lambda a: a["starting_bid"])
+            if segundo["starting_bid"] > barato["starting_bid"] * 1.8:
+                lista_leiloes_validos.append(barato)
+
+        return lista_leiloes_validos
+
+
+    async def salvarBoasCompras(self, leiloes:list[dict]) -> None:
+        TIERS = ["EPIC", "LEGENDARY", "MYTHIC", "DIVINE"]
+        VALID_VALUE = 3000000
+
+        nomes_invalidos = {
+            a["_nome_norm"]
+            for a in leiloes
+            if a.get("bin")
+            and a.get("tier") in TIERS
+            and a.get("starting_bid", 0) < VALID_VALUE
+        }
+
+        filtrados = list(filter(
+            lambda a: a.get("bin")
+                      and a.get("tier") in TIERS
+                      and a.get("starting_bid", 0) >= VALID_VALUE
+                      and a.get("_nome_norm") not in nomes_invalidos,
+            leiloes,
+        ))
+
+        filtrados.sort(key=lambda a: (a["item_name"], a.get("starting_bid")))
+
+        itens_sortidos = self.top_por_item(filtrados)
+
+        itens_para_comprar = self.verificar_boas_compras(itens_sortidos)
+
+        await r.set("leiloes", json.dumps(itens_para_comprar))
+
+
 
     def isPet(self, name: str) -> int | None:
         pet = PET_RE.search(name)
@@ -109,6 +185,8 @@ class AuctionCache:
     ) -> list[dict]:
         termos = normalizar(nome).split()
         agora_ms = time.time() * 1000
+        pets: list[dict] = []
+        outros: list[dict] = []
         achados = []
         for a in self.leiloes:
             if not all(t in a["_nome_norm"] for t in termos):
@@ -120,13 +198,15 @@ class AuctionCache:
             if a.get("end", agora_ms + 1) <= agora_ms:
                 continue
 
-            isPet = self.isPet(a["item_name"])
+            nivel = self.isPet(a["item_name"])
 
-            if(isPet != None):
-                a["level"] = isPet
+            if nivel is None:
+                a["worth_buying"] = False      # a regra de boa compra é só para pets
+                outros.append(a)
+            else:
+                a["level"] = nivel
+                pets.append(a)
 
-            achados.append(a)
-
-        achados_pets = self.isWorthBuying(achados)
-
-        return achados_pets[:limite]
+        achados = self.isWorthBuying(pets) + outros
+        
+        return achados[:limite]
